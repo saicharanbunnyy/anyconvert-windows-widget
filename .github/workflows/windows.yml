@@ -1,0 +1,27 @@
+name: Windows installer
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ".[desktop]" pytest
+      - run: python -m pytest -q
+      - run: choco install innosetup -y --no-progress
+      - run: .\build.bat
+        shell: cmd
+      - name: Check the packaged app starts and converts
+        run: |
+          $p = Start-Process dist\anyconvert\anyconvert.exe -ArgumentList --smoke-test -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); exit 1 }
+          exit $p.ExitCode
+      - run: if (-not (Test-Path Output\anyconvert-setup.exe)) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anyconvert-setup
+          path: Output/anyconvert-setup.exe

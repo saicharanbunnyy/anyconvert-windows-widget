@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>anyconvert</title>
+<style>
+:root{--bg:#10201f;--ink:#eef6f3;--dim:#9db5af;--slice:#1c3533;--line:#35605a;--hot:#ffb44c}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;text-align:center;padding:16px;box-sizing:border-box}
+h1{margin:0;font-size:1.6rem}p{margin:.25rem 0;color:var(--dim)}
+svg{width:min(92vw,68vh,34rem);height:auto;margin:1rem 0;overflow:visible}
+.slice{cursor:pointer;outline:none}
+.slice path{fill:var(--slice);stroke:var(--line);stroke-width:1.5;transition:fill .12s}
+.slice text{fill:var(--ink);font-weight:600;font-size:15px;pointer-events:none}
+.slice.hot path,.slice:hover path,.slice:focus-visible path{fill:var(--hot)}
+.slice.hot text,.slice:hover text,.slice:focus-visible text{fill:#1b1304}
+#hub{cursor:pointer;fill:transparent;stroke:var(--line);stroke-width:2;stroke-dasharray:6 6}
+#hub.hot{stroke:var(--hot)}
+.center{fill:var(--ink);pointer-events:none;font-size:16px;font-weight:600}
+.sub{fill:var(--dim);font-size:12px;font-weight:400}
+#log a{color:var(--hot)}#log div{overflow-wrap:anywhere}
+</style></head><body>
+<h1>anyconvert</h1>
+<p>Drag a file in and release it on a format. Everything stays on this computer.</p>
+<svg id="wheel" viewBox="-200 -200 400 400">
+  <g id="slices"></g>
+  <circle id="hub" r="78" tabindex="0" role="button" aria-label="Choose files"></circle>
+  <text id="title" class="center" text-anchor="middle" y="0"></text>
+  <text id="hint" class="center sub" text-anchor="middle" y="22"></text>
+</svg>
+<div id="log" aria-live="polite"></div>
+<input id="pick" type="file" multiple hidden>
+<script>
+const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg';
+// Browsers hide file names during a drag, so guess the format from the MIME type
+const MIME={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif','image/bmp':'bmp','image/tiff':'tiff','image/avif':'avif',
+ 'application/pdf':'pdf','video/mp4':'mp4','video/quicktime':'mov','video/webm':'webm','video/x-matroska':'mkv','video/x-msvideo':'avi',
+ 'audio/mpeg':'mp3','audio/wav':'wav','audio/x-wav':'wav','audio/flac':'flac','audio/ogg':'ogg','audio/mp4':'m4a','audio/aac':'aac',
+ 'text/csv':'csv','application/json':'json','text/markdown':'md','text/html':'html','text/plain':'txt','application/zip':'zip','application/x-tar':'tar',
+ 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'docx',
+ 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'xlsx',
+ 'application/vnd.openxmlformats-officedocument.presentationml.presentation':'pptx'};
+let files=[], depth=0, dragging=false, ticket=0;
+const cache={};
+const ext=n=>/\.tar\.gz$/i.test(n)?'tar.gz':n.split('.').pop().toLowerCase();
+async function targetsFor(name){
+  const k=ext(name);
+  if(!cache[k])cache[k]=await (await fetch('/targets?name='+encodeURIComponent('x.'+k))).json();
+  return cache[k];
+}
+const label=(title,hint)=>{$('title').textContent=title;$('hint').textContent=hint};
+function draw(list){
+  const g=$('slices');g.replaceChildren();
+  const n=list.length, step=2*Math.PI/n, R=190, r=92;
+  const pt=(rad,a)=>`${rad*Math.sin(a)} ${-rad*Math.cos(a)}`;
+  list.forEach((t,i)=>{
+    const a=i*step-step/2+.012, b=(i+1)*step-step/2-.012, big=b-a>Math.PI?1:0;
+    const s=document.createElementNS(NS,'g');s.setAttribute('class','slice');
+    s.setAttribute('tabindex','0');s.setAttribute('role','button');s.setAttribute('aria-label','Convert to '+t);s.dataset.to=t;
+    const p=document.createElementNS(NS,'path');
+    p.setAttribute('d',`M${pt(R,a)}A${R} ${R} 0 ${big} 1 ${pt(R,b)}L${pt(r,b)}A${r} ${r} 0 ${big} 0 ${pt(r,a)}Z`);
+    const x=document.createElementNS(NS,'text');
+    x.setAttribute('x',141*Math.sin(i*step));x.setAttribute('y',-141*Math.cos(i*step)+5);
+    x.setAttribute('text-anchor','middle');x.textContent=t.toUpperCase();
+    s.append(p,x);g.append(s);
+  });
+}
+function reset(){files=[];ticket++;draw(['pdf','png','jpg','docx','mp4','mp3','csv','zip']);label('Drop a file','or click to choose')}
+async function show(names){
+  const mine=++ticket;
+  const lists=await Promise.all(names.map(targetsFor));
+  if(mine!==ticket)return null;
+  const common=lists.reduce((a,b)=>a.filter(t=>b.includes(t)));
+  draw(common);return common;
+}
+async function hold(list){ // files dropped without choosing a slice
+  const common=await show(list.map(f=>f.name));
+  if(common===null)return;
+  if(!common.length){reset();label('Not supported','try another file');return}
+  files=list;
+  label(list.length>1?list.length+' files':'1 '+ext(list[0].name).toUpperCase(),'pick a format · Esc closes');
+}
+async function run(list,to){
+  for(const f of list){
+    const row=document.createElement('div');row.textContent=`Converting ${f.name} to ${to.toUpperCase()}…`;$('log').prepend(row);
+    try{
+      const r=await fetch(`/convert?name=${encodeURIComponent(f.name)}&to=${to}`,{method:'POST',headers:{'X-Anyconvert':'1'},body:f});
+      if(!r.ok)throw new Error((await r.json()).error);
+      const a=document.createElement('a');a.download=decodeURIComponent(r.headers.get('X-Filename'));
+      a.href=URL.createObjectURL(await r.blob());a.textContent=a.download;
+      row.replaceChildren('Done: ',a);a.click();
+    }catch(e){row.textContent=`Failed: ${f.name}: ${e.message}`}
+  }
+}
+const slice=e=>e.target.closest?.('.slice');
+const mark=el=>{document.querySelectorAll('.hot').forEach(x=>x.classList.remove('hot'));el?.classList.add('hot')};
+const isFile=e=>e.dataTransfer?.types.includes('Files');
+addEventListener('dragenter',e=>{
+  if(!isFile(e))return;e.preventDefault();depth++;
+  if(dragging)return;dragging=true;files=[];
+  const guess=[...e.dataTransfer.items].map(i=>MIME[i.type]);
+  if(guess.length&&guess.every(Boolean)){
+    label(guess.length>1?guess.length+' files':'1 '+guess[0].toUpperCase(),'release on a format');
+    show(guess.map(g=>'x.'+g));
+  }else{ticket++;$('slices').replaceChildren();label('Release here','then pick a format')}
+});
+addEventListener('dragover',e=>{if(!isFile(e))return;e.preventDefault();mark(slice(e)||(e.target.id==='hub'?$('hub'):null))});
+addEventListener('dragleave',e=>{if(!isFile(e))return;if(--depth<=0){depth=0;dragging=false;mark();reset()}});
+addEventListener('drop',async e=>{
+  if(!isFile(e))return;e.preventDefault();depth=0;dragging=false;mark();
+  const list=[...e.dataTransfer.files], to=slice(e)?.dataset.to;
+  if(!list.length)return;
+  if(to){ // check the real file names before converting
+    const lists=await Promise.all(list.map(f=>targetsFor(f.name)));
+    if(lists.every(l=>l.includes(to))){reset();run(list,to);return}
+  }
+  hold(list);
+});
+function choose(el){
+  if(el?.id==='hub'){$('pick').click();return}
+  const s=el?.closest('.slice');if(!s)return;
+  if(!files.length){$('pick').click();return}
+  const list=files;reset();run(list,s.dataset.to);
+}
+$('wheel').addEventListener('click',e=>choose(e.target));
+addEventListener('keydown',e=>{
+  if(e.key==='Escape')reset();
+  if((e.key==='Enter'||e.key===' ')&&$('wheel').contains(e.target)){e.preventDefault();choose(e.target)}
+});
+$('pick').onchange=()=>{const l=[...$('pick').files];$('pick').value='';if(l.length)hold(l)};
+reset();
+</script></body></html>

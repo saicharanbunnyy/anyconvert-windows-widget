@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anyconvert"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["Pillow", "openpyxl", "PyYAML"]
+
+[project.scripts]
+anyconvert = "anyconvert.__main__:main"
+
+[project.optional-dependencies]
+desktop = ["PySide6-Essentials>=6.7"]
+
+[tool.setuptools]
+packages = ["anyconvert"]
+
+[tool.setuptools.package-data]
+anyconvert = ["index.html"]
